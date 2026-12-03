@@ -85,6 +85,7 @@ const PAGE_OPTIONS = [
   "Analytics",
   "Marketing",
   "Notifications",
+  "Client Onboarding",
   "Settings",
 ];
 

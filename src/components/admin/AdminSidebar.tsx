@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard,
   Users,
+  ClipboardList,
   FileText,
   PenLine,
   Sparkles,
@@ -32,6 +33,11 @@ const navigation = [
     label: "Users",
     href: "/admin/users",
     icon: Users,
+  },
+  {
+    label: "Client Onboarding",
+    href: "/admin/client-onboarding",
+    icon: ClipboardList,
   },
   {
     label: "Content",
@@ -212,11 +218,10 @@ export default function AdminSidebar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`group relative flex h-[43px] items-center gap-3 rounded-xl px-4 font-[Lexend] text-[12px] transition-all duration-200 ${
-                  active
+                className={`group relative flex h-[43px] items-center gap-3 rounded-xl px-4 font-[Lexend] text-[12px] transition-all duration-200 ${active
                     ? "bg-[var(--admin-surface-3)] text-[var(--admin-text)]"
                     : "text-[var(--admin-text-secondary)] hover:bg-[var(--admin-hover)] hover:text-[var(--admin-text)]"
-                }`}
+                  }`}
               >
                 {/* Active indicator */}
                 {active && (
@@ -226,11 +231,10 @@ export default function AdminSidebar() {
                 <Icon
                   size={17}
                   strokeWidth={1.7}
-                  className={`shrink-0 transition-colors ${
-                    active
+                  className={`shrink-0 transition-colors ${active
                       ? "text-[#8b83ff]"
                       : "text-[var(--admin-icon)] group-hover:text-[#8b83ff]"
-                  }`}
+                    }`}
                 />
 
                 <span className="flex-1">
