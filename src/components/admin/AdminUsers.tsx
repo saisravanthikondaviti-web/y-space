@@ -89,6 +89,22 @@ const PAGE_OPTIONS = [
   "Settings",
 ];
 
+const PAGE_KEY_MAP: Record<string, string> = {
+  Dashboard: "dashboard",
+  Users: "users",
+  Content: "content",
+  Blogs: "blogs",
+  Services: "services",
+  "Apps & Products": "apps-products",
+  "API Hub": "api-hub",
+  "Media Library": "media",
+  Analytics: "analytics",
+  Marketing: "marketing",
+  Notifications: "notifications",
+  "Client Onboarding": "client-onboarding",
+  Settings: "settings",
+};
+
 const ROLE_OPTIONS: AdminRole[] = [
   "Super Admin",
   "Admin",
@@ -307,8 +323,8 @@ export default function AdminUsers() {
 
         const pageNames = Array.isArray(admin.pages)
           ? admin.pages
-              .map((page) => page.name ?? page.page_key ?? "")
-              .filter(Boolean)
+            .map((page) => page.name ?? page.page_key ?? "")
+            .filter(Boolean)
           : [];
 
         return {
@@ -398,8 +414,8 @@ export default function AdminUsers() {
         requestedRoleKey: request.requestedRoleKey || "ADMIN",
         requestedPages: Array.isArray(request.requestedPages)
           ? request.requestedPages
-              .map((page) => page.name ?? "")
-              .filter(Boolean)
+            .map((page) => page.name ?? "")
+            .filter(Boolean)
           : [],
         reason: request.reason || "",
         requestedAt: request.createdAt,
@@ -717,23 +733,27 @@ export default function AdminUsers() {
           body: JSON.stringify({
             role: accessRole,
             status: accessStatus,
-            pageKeys: PAGE_OPTIONS.filter((page) => selectedPages.includes(page)).map(
-              (page) =>
-                ({
-                  Dashboard: "dashboard",
-                  Users: "users",
-                  Content: "content",
-                  Blogs: "blogs",
-                  Services: "services",
-                  "Apps & Products": "apps-products",
-                  "API Hub": "api-hub",
-                  "Media Library": "media",
-                  Analytics: "analytics",
-                  Marketing: "marketing",
-                  Notifications: "notifications",
-                  Settings: "settings",
-                } as Record<string, string>)[page],
-            ),
+            pageKeys: PAGE_OPTIONS
+              .filter((page) => selectedPages.includes(page))
+              .map(
+                (page) =>
+                  ({
+                    Dashboard: "dashboard",
+                    Users: "users",
+                    Content: "content",
+                    Blogs: "blogs",
+                    Services: "services",
+                    "Apps & Products": "apps-products",
+                    "API Hub": "api-hub",
+                    "Media Library": "media",
+                    Analytics: "analytics",
+                    Marketing: "marketing",
+                    Notifications: "notifications",
+                    "Client Onboarding": "client-onboarding",
+                    Settings: "settings",
+                  } as Record<string, string>)[page],
+              )
+              .filter(Boolean),
             workStart,
             workEnd,
           }),
@@ -929,11 +949,10 @@ export default function AdminUsers() {
                 key={item}
                 type="button"
                 onClick={() => setTab(item)}
-                className={`relative whitespace-nowrap pb-3 font-[Lexend] text-[11px] font-medium transition-colors ${
-                  tab === item
-                    ? "text-[var(--admin-text)]"
-                    : "text-[var(--admin-text-muted)] hover:text-[var(--admin-text-secondary)]"
-                }`}
+                className={`relative whitespace-nowrap pb-3 font-[Lexend] text-[11px] font-medium transition-colors ${tab === item
+                  ? "text-[var(--admin-text)]"
+                  : "text-[var(--admin-text-muted)] hover:text-[var(--admin-text-secondary)]"
+                  }`}
               >
                 {item}
                 {item === "Access Requests" &&
@@ -1346,11 +1365,10 @@ export default function AdminUsers() {
               {mockHistory.map((item, index) => (
                 <div
                   key={item.id}
-                  className={`flex items-start gap-4 px-5 py-4 ${
-                    index !== mockHistory.length - 1
-                      ? "border-b border-[var(--admin-border)]"
-                      : ""
-                  }`}
+                  className={`flex items-start gap-4 px-5 py-4 ${index !== mockHistory.length - 1
+                    ? "border-b border-[var(--admin-border)]"
+                    : ""
+                    }`}
                 >
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--admin-border)] bg-[var(--admin-surface-3)] text-[var(--admin-purple)]">
                     <History size={15} strokeWidth={1.8} />
@@ -1491,15 +1509,13 @@ export default function AdminUsers() {
                     return (
                       <label
                         key={page}
-                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${
-                          checked
-                            ? "border-[var(--admin-purple)]/35 bg-[var(--admin-purple)]/[0.06]"
-                            : "border-[var(--admin-border)] bg-[var(--admin-surface-2)]"
-                        } ${
-                          accessRole === "Super Admin"
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-colors ${checked
+                          ? "border-[var(--admin-purple)]/35 bg-[var(--admin-purple)]/[0.06]"
+                          : "border-[var(--admin-border)] bg-[var(--admin-surface-2)]"
+                          } ${accessRole === "Super Admin"
                             ? "cursor-not-allowed opacity-90"
                             : "hover:border-[var(--admin-border-strong)]"
-                        }`}
+                          }`}
                       >
                         <input
                           type="checkbox"

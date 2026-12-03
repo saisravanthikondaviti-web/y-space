@@ -13,6 +13,7 @@ const PAGE_KEYS = new Set([
   "analytics",
   "marketing",
   "notifications",
+  "client-onboarding", // ADD THIS
   "settings",
 ]);
 

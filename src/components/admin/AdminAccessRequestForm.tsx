@@ -115,6 +115,11 @@ const PAGE_OPTIONS: PageOption[] = [
     description: "Alerts",
   },
   {
+    key: "client-onboarding",
+    name: "Client Onboarding",
+    description: "Client forms and onboarding",
+  },
+  {
     key: "settings",
     name: "Settings",
     description: "Configuration",
@@ -307,7 +312,7 @@ export default function AdminAccessRequestForm() {
       if (!response.ok || !result.success) {
         setError(
           result.error ||
-            "Unable to submit your administrator access request.",
+          "Unable to submit your administrator access request.",
         );
         return;
       }
@@ -719,18 +724,16 @@ export default function AdminAccessRequestForm() {
                             togglePage(page.key)
                           }
                           aria-pressed={selected}
-                          className={`group relative flex min-h-[64px] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all duration-200 ${
-                            selected
+                          className={`group relative flex min-h-[64px] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all duration-200 ${selected
                               ? "border-[var(--admin-purple)]/35 bg-[var(--admin-purple)]/[0.055]"
                               : "border-[var(--admin-border)] bg-white/[0.012] hover:border-[var(--admin-purple)]/18 hover:bg-white/[0.02]"
-                          }`}
+                            }`}
                         >
                           <span
-                            className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${
-                              selected
+                            className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${selected
                                 ? "border-[var(--admin-purple)] bg-[var(--admin-purple)]"
                                 : "border-[var(--admin-border)] bg-transparent"
-                            }`}
+                              }`}
                           >
                             {selected && (
                               <Check
@@ -743,11 +746,10 @@ export default function AdminAccessRequestForm() {
 
                           <span className="min-w-0 flex-1">
                             <span
-                              className={`block truncate font-[Lexend] text-[10px] font-medium ${
-                                selected
+                              className={`block truncate font-[Lexend] text-[10px] font-medium ${selected
                                   ? "text-[var(--admin-text)]"
                                   : "text-[var(--admin-text-secondary)]"
-                              }`}
+                                }`}
                             >
                               {page.name}
                             </span>

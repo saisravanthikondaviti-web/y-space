@@ -22,6 +22,7 @@ const PAGE_NAMES: Record<string, string> = {
   analytics: "Analytics",
   marketing: "Marketing",
   notifications: "Notifications",
+  "client-onboarding": "Client Onboarding",
   settings: "Settings",
 };
 
