@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabase";
 import {
   ArrowDown,
   ArrowLeft,
@@ -176,6 +177,22 @@ async function readJson(response: Response) {
   return data;
 }
 
+async function getAdminHeaders(json = false): Promise<HeadersInit> {
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+
+  if (error || !session?.access_token) {
+    throw new Error("Your admin session has expired. Please log in again.");
+  }
+
+  return {
+    ...(json ? { "Content-Type": "application/json" } : {}),
+    Authorization: `Bearer ${session.access_token}`,
+  };
+}
+
 export default function ClientOnboarding() {
   const [view, setView] = useState<MainView>("overview");
   const [steps, setSteps] = useState<Step[]>(initialSteps);
@@ -237,18 +254,32 @@ export default function ClientOnboarding() {
   useEffect(() => {
     if (view !== "responses" && view !== "overview") return;
     let cancelled = false;
-    setResponsesLoading(true);
-    fetch(API.responses, { cache: "no-store" })
-      .then(readJson)
-      .then((data) => {
-        if (!cancelled) setResponses(Array.isArray(data.responses) ? data.responses : []);
-      })
-      .catch(() => {
-        // Keep the page usable if the responses endpoint has not been connected yet.
-      })
-      .finally(() => {
+
+    const loadResponses = async () => {
+      setResponsesLoading(true);
+      try {
+        const response = await fetch(API.responses, {
+          cache: "no-store",
+          headers: await getAdminHeaders(),
+        });
+        const data = await readJson(response);
+        if (!cancelled) {
+          setResponses(Array.isArray(data.responses) ? data.responses : []);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setNotice(
+            error instanceof Error
+              ? error.message
+              : "Unable to load client responses. Please try again."
+          );
+        }
+      } finally {
         if (!cancelled) setResponsesLoading(false);
-      });
+      }
+    };
+
+    void loadResponses();
     return () => {
       cancelled = true;
     };
@@ -356,7 +387,7 @@ export default function ClientOnboarding() {
       const data = await readJson(
         await fetch(API.publish, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: await getAdminHeaders(true),
           body: JSON.stringify({
             formId: publishedFormId || undefined,
             formName: details.formName,
@@ -398,6 +429,7 @@ export default function ClientOnboarding() {
       await readJson(
         await fetch(`${API.delete}/${encodeURIComponent(publishedFormId)}`, {
           method: "DELETE",
+          headers: await getAdminHeaders(),
         })
       );
       setPublished(false);
@@ -456,7 +488,7 @@ export default function ClientOnboarding() {
       const data = await readJson(
         await fetch(API.send, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: await getAdminHeaders(true),
           body: JSON.stringify({ formId: publishedFormId, emails, publicUrl: publishedUrl }),
         })
       );
