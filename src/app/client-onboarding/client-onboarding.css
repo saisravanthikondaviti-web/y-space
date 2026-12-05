@@ -1,0 +1,220 @@
+
+/* VAI SPACE — Public Client Onboarding */
+
+.co-public-page {
+  color: #f8f5fb;
+  cursor: auto !important;
+}
+
+.co-public-page,
+.co-public-page * {
+  cursor: auto !important;
+}
+
+.co-public-page button:not(:disabled),
+.co-public-page a,
+.co-public-page label,
+.co-public-page [role="button"] {
+  cursor: pointer !important;
+}
+
+.co-public-page button:disabled {
+  cursor: not-allowed !important;
+}
+
+.co-control {
+  min-height: 33px;
+  border: 1px solid var(--border, rgba(128,128,128,.22));
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 550;
+  transition: 150ms ease;
+}
+
+.co-control:hover {
+  border-color: var(--ring, #7774ee);
+  background: var(--muted, rgba(128,128,128,.08));
+}
+
+.co-control:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+.co-primary {
+  min-height: 33px;
+  border-radius: 8px;
+  padding: 6px 11px;
+  background: var(--primary, #6558d3);
+  color: var(--primary-foreground, #fff);
+  font-size: 11px;
+  font-weight: 600;
+  transition: 150ms ease;
+}
+
+.co-primary:hover {
+  filter: brightness(1.08);
+}
+
+.co-primary:disabled {
+  opacity: .5;
+  cursor: wait;
+}
+
+.co-public-preview {
+  color: #f8f5fb;
+  border-color: rgba(190,145,255,.18);
+  background: #100b15;
+  box-shadow: 0 24px 80px rgba(0,0,0,.22);
+}
+
+.co-public-hero {
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(113,57,160,.28), transparent 48%),
+    radial-gradient(ellipse at 92% 12%, rgba(210,73,169,.16), transparent 40%),
+    linear-gradient(115deg, #160e1d 0%, #1a1020 48%, #120d17 100%);
+  border-color: rgba(218,180,255,.12);
+}
+
+.co-public-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid rgba(193,145,255,.28);
+  border-radius: 999px;
+  background: rgba(128,67,166,.16);
+  color: #d9b9f3;
+  padding: 6px 11px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.co-public-badge-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #d56acb;
+  box-shadow: 0 0 10px #d56acb;
+}
+
+.co-public-heading {
+  color: #fff;
+  line-height: 1.15;
+}
+
+.co-public-heading span {
+  background: linear-gradient(100deg, #a78bfa 0%, #e879cf 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.co-public-intro,
+.co-public-muted {
+  color: #b7aebf;
+}
+
+.co-public-progress {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255,255,255,.08);
+}
+
+.co-public-progress span {
+  display: block;
+  width: 20%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7657ed, #a34de0, #e35bb4);
+  box-shadow: 0 0 18px rgba(190,91,225,.28);
+}
+
+.co-public-step {
+  min-width: 0;
+  border: 1px solid rgba(255,255,255,.10);
+  border-radius: 13px;
+  background: rgba(255,255,255,.035);
+  padding: 13px 14px;
+  color: #e9e1ef;
+}
+
+.co-public-step.is-active {
+  border-color: rgba(226,82,172,.58);
+  background: linear-gradient(135deg, rgba(132,63,143,.26), rgba(66,35,73,.20));
+  box-shadow: inset 0 0 0 1px rgba(218,100,187,.08);
+}
+
+.co-public-step-number {
+  color: #9f8da9;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+
+.co-public-step.is-active .co-public-step-number {
+  color: #e879c8;
+}
+
+.co-public-step-count {
+  color: #a99caf;
+  font-size: 11px;
+}
+
+.co-public-content {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(116,62,139,.12), transparent 52%),
+    linear-gradient(180deg, #100b15 0%, #0e0a12 100%);
+}
+
+.co-public-section {
+  border-color: rgba(213,180,235,.14);
+  background: rgba(255,255,255,.025);
+  box-shadow: 0 8px 30px rgba(0,0,0,.12);
+}
+
+.co-public-index {
+  color: #c5a4ff;
+  background: rgba(126,85,205,.18);
+  border: 1px solid rgba(171,128,255,.14);
+}
+
+.co-public-empty {
+  color: #a99caf;
+  border-color: rgba(213,180,235,.17);
+  background: rgba(0,0,0,.12);
+}
+
+.co-public-input {
+  border-color: rgba(221,193,237,.17);
+  background: rgba(0,0,0,.20);
+  color: #f7f0fb;
+}
+
+.co-public-input::placeholder {
+  color: #83788c;
+}
+
+.co-public-option {
+  border-color: rgba(221,193,237,.13);
+  color: #e9e0ef;
+  background: rgba(255,255,255,.025);
+}
+
+.co-public-option input {
+  accent-color: #a779f5;
+  width: 15px;
+  height: 15px;
+}
+
+.co-public-confirm {
+  border-color: rgba(213,180,235,.14);
+  background: rgba(255,255,255,.035);
+}
+
+@media (max-width: 640px) {
+  .co-public-hero {
+    padding: 22px 18px;
+  }
+}
