@@ -1,6 +1,8 @@
 
 "use client";
 
+import "../client-onboarding.css";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import {
