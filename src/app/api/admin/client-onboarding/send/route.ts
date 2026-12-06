@@ -1,18 +1,28 @@
 
 import { NextResponse } from "next/server";
+
 import { authorizeOnboardingAdmin } from "@/lib/client-onboarding/auth";
+
 import {
   generateInvitationToken,
   hashInvitationToken,
   getInvitationExpiry,
 } from "@/lib/client-onboarding/tokens";
+
 import { sendClientOnboardingInvitation } from "@/lib/client-onboarding/email";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 type SendInvitationBody = {
   formId?: string;
   emails?: string[];
+};
+
+type InvitationResult = {
+  email: string;
+  success: boolean;
+  message: string;
 };
 
 const UUID_REGEX =
@@ -20,60 +30,122 @@ const UUID_REGEX =
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export async function POST(request: Request) {
-  const auth = await authorizeOnboardingAdmin(request);
+function getSafeErrorMessage(error: unknown): string {
+  let message = "An unexpected error occurred.";
+  let code = "";
 
-  if (!auth.success) {
-    return auth.response;
+  if (error instanceof Error) {
+    message = error.message;
+    code = (error as Error & { code?: string }).code || "";
+  } else if (typeof error === "object" && error !== null) {
+    const err = error as {
+      message?: string;
+      code?: string;
+    };
+
+    message = err.message || message;
+    code = err.code || "";
+  } else if (typeof error === "string") {
+    message = error;
   }
 
-  try {
-    const body = (await request.json()) as SendInvitationBody;
+  // Never expose SMTP credentials.
+  const secrets = [
+    process.env.SMTP_PASS,
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
+  ].filter((value): value is string => Boolean(value));
 
-    // Validate form ID
+  for (const secret of secrets) {
+    message = message.split(secret).join("[REDACTED]");
+  }
+
+  // Remove common credential patterns from error messages.
+  message = message
+    .replace(/password\s*[=:]\s*\S+/gi, "password=[REDACTED]")
+    .replace(/authorization\s*[=:]\s*\S+/gi, "authorization=[REDACTED]");
+
+  return code ? `${code}: ${message}` : message;
+}
+
+function jsonError(message: string, status: number) {
+  return NextResponse.json(
+    {
+      success: false,
+      error: message,
+    },
+    { status }
+  );
+}
+
+export async function POST(request: Request) {
+  try {
+    // --------------------------------------------------
+    // 1. ADMIN AUTHORIZATION
+    // --------------------------------------------------
+
+    const auth = await authorizeOnboardingAdmin(request);
+
+    if (!auth.success) {
+      return auth.response;
+    }
+
+    // --------------------------------------------------
+    // 2. REQUEST BODY VALIDATION
+    // --------------------------------------------------
+
+    let body: SendInvitationBody;
+
+    try {
+      body = (await request.json()) as SendInvitationBody;
+    } catch {
+      return jsonError("Invalid request body.", 400);
+    }
+
     if (
       typeof body.formId !== "string" ||
       !UUID_REGEX.test(body.formId)
     ) {
-      return NextResponse.json(
-        { success: false, error: "A valid form ID is required." },
-        { status: 400 }
-      );
+      return jsonError("A valid form ID is required.", 400);
     }
 
-    // Validate email list
     if (!Array.isArray(body.emails) || body.emails.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "At least one email address is required." },
-        { status: 400 }
+      return jsonError(
+        "At least one email address is required.",
+        400
       );
     }
 
     if (body.emails.length > 50) {
-      return NextResponse.json(
-        { success: false, error: "You can send invitations to a maximum of 50 email addresses at once." },
-        { status: 400 }
+      return jsonError(
+        "You can send invitations to a maximum of 50 email addresses at once.",
+        400
       );
     }
 
+    // Normalize and remove duplicates.
     const emails = [
       ...new Set(
         body.emails
-          .filter((email): email is string => typeof email === "string")
+          .filter(
+            (email): email is string =>
+              typeof email === "string"
+          )
           .map((email) => email.trim().toLowerCase())
           .filter(Boolean)
       ),
     ];
 
     if (emails.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "No valid email addresses were provided." },
-        { status: 400 }
+      return jsonError(
+        "No valid email addresses were provided.",
+        400
       );
     }
 
     const invalidEmails = emails.filter(
-      (email) => email.length > 254 || !EMAIL_REGEX.test(email)
+      (email) =>
+        email.length > 254 ||
+        !EMAIL_REGEX.test(email)
     );
 
     if (invalidEmails.length > 0) {
@@ -87,49 +159,54 @@ export async function POST(request: Request) {
       );
     }
 
-    // Confirm that the form exists and is published
-    const { data: form, error: formError } = await auth.adminClient
-      .from("client_onboarding_forms")
-      .select("id, form_name, status")
-      .eq("id", body.formId)
-      .maybeSingle();
+    // --------------------------------------------------
+    // 3. VERIFY FORM
+    // --------------------------------------------------
+
+    const { data: form, error: formError } =
+      await auth.adminClient
+        .from("client_onboarding_forms")
+        .select("id, form_name, status")
+        .eq("id", body.formId)
+        .maybeSingle();
 
     if (formError) {
-      console.error("Fetch onboarding form error:", formError);
+      console.error("Fetch onboarding form error:", {
+        message: formError.message,
+        code: formError.code,
+      });
 
-      return NextResponse.json(
-        { success: false, error: "Unable to retrieve the onboarding form." },
-        { status: 500 }
+      return jsonError(
+        "Unable to retrieve the onboarding form.",
+        500
       );
     }
 
     if (!form) {
-      return NextResponse.json(
-        { success: false, error: "The onboarding form could not be found." },
-        { status: 404 }
+      return jsonError(
+        "The onboarding form could not be found.",
+        404
       );
     }
 
     if (form.status !== "published") {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Only published forms can be sent to clients.",
-        },
-        { status: 400 }
+      return jsonError(
+        "Only published forms can be sent to clients.",
+        400
       );
     }
 
-    const results: {
-      email: string;
-      success: boolean;
-      message: string;
-    }[] = [];
+    // --------------------------------------------------
+    // 4. SEND INDIVIDUAL INVITATIONS
+    // --------------------------------------------------
 
-    // Process each invitation separately so one failure
-    // does not prevent other invitations from being sent.
+    const results: InvitationResult[] = [];
+
     for (const email of emails) {
+      let invitationId: string | null = null;
+
       try {
+        // Check existing invitation.
         const { data: existingInvitation, error: existingError } =
           await auth.adminClient
             .from("client_onboarding_invitations")
@@ -139,10 +216,12 @@ export async function POST(request: Request) {
             .maybeSingle();
 
         if (existingError) {
-          throw existingError;
+          throw new Error(
+            `Database lookup failed: ${existingError.message}`
+          );
         }
 
-        // Do not invite a client who has already submitted.
+        // Do not resend to clients who already submitted.
         if (existingInvitation?.status === "submitted") {
           results.push({
             email,
@@ -153,12 +232,12 @@ export async function POST(request: Request) {
           continue;
         }
 
-        // Generate a new token for this invitation.
+        // Generate a secure invitation token.
         const token = generateInvitationToken();
         const tokenHash = hashInvitationToken(token);
         const expiresAt = getInvitationExpiry(7);
 
-        // Save only the token hash, never the raw token.
+        // Save the hashed token before sending the email.
         const { data: invitation, error: invitationError } =
           await auth.adminClient
             .from("client_onboarding_invitations")
@@ -182,39 +261,54 @@ export async function POST(request: Request) {
             .single();
 
         if (invitationError || !invitation) {
-          throw invitationError || new Error("Unable to save invitation.");
+          throw new Error(
+            `Unable to save invitation: ${
+              invitationError?.message || "No invitation record returned."
+            }`
+          );
         }
 
-        // Send the actual invitation email.
-        const emailResult = await sendClientOnboardingInvitation({
-          email,
-          formName: form.form_name,
-          token,
-          expiresAt,
-        });
+        invitationId = invitation.id;
+
+        // Send invitation through Nodemailer.
+        const emailResult =
+          await sendClientOnboardingInvitation({
+            email,
+            formName: form.form_name,
+            token,
+            expiresAt,
+          });
 
         if (!emailResult.success) {
-          throw new Error("Email delivery failed.");
+          throw new Error("The email service did not confirm delivery.");
         }
 
-        // Mark invitation as sent.
-        const { error: updateError } = await auth.adminClient
-          .from("client_onboarding_invitations")
-          .update({
-            status: "sent",
-            sent_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", invitation.id);
+        // Update status after successful SMTP acceptance.
+        const { error: updateError } =
+          await auth.adminClient
+            .from("client_onboarding_invitations")
+            .update({
+              status: "sent",
+              sent_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", invitationId);
 
         if (updateError) {
-          console.error("Invitation status update error:", updateError);
+          console.error(
+            "Invitation sent but database status update failed:",
+            {
+              email,
+              invitationId,
+              error: updateError.message,
+            }
+          );
 
           results.push({
             email,
-            success: false,
+            success: true,
             message:
-              "The email was sent, but its delivery status could not be updated.",
+              "The email was accepted by the mail server, but the invitation status could not be updated. Please check the admin records.",
           });
 
           continue;
@@ -226,36 +320,61 @@ export async function POST(request: Request) {
           message: "Invitation email sent successfully.",
         });
       } catch (error) {
-        console.error(`Invitation error for ${email}:`, error);
+        const errorMessage = getSafeErrorMessage(error);
+
+        console.error("Client onboarding invitation failed:", {
+          email,
+          invitationId,
+          error: errorMessage,
+          timestamp: new Date().toISOString(),
+        });
 
         results.push({
           email,
           success: false,
-          message: "Unable to send the invitation email.",
+          message: `Invitation failed: ${errorMessage}`,
         });
       }
     }
 
-    const sentCount = results.filter((item) => item.success).length;
+    // --------------------------------------------------
+    // 5. FINAL RESPONSE
+    // --------------------------------------------------
+
+    const sentCount = results.filter(
+      (item) => item.success
+    ).length;
+
     const failedCount = results.length - sentCount;
 
-    return NextResponse.json({
-      success: sentCount > 0,
-      message:
-        sentCount > 0
-          ? `${sentCount} invitation(s) sent successfully.`
-          : "No invitations could be sent.",
-      sentCount,
-      failedCount,
-      results,
-    });
+    return NextResponse.json(
+      {
+        success: sentCount > 0,
+        message:
+          sentCount > 0
+            ? `${sentCount} invitation(s) sent successfully.`
+            : "No invitations could be sent. Check the individual error messages.",
+        sentCount,
+        failedCount,
+        totalCount: results.length,
+        results,
+      },
+      {
+        status: 200,
+      }
+    );
   } catch (error) {
-    console.error("Send onboarding invitations error:", error);
+    const errorMessage = getSafeErrorMessage(error);
+
+    console.error("Send onboarding invitations API error:", {
+      error: errorMessage,
+      timestamp: new Date().toISOString(),
+    });
 
     return NextResponse.json(
       {
         success: false,
-        error: "Invalid request or server error.",
+        error: `Server error: ${errorMessage}`,
       },
       { status: 500 }
     );

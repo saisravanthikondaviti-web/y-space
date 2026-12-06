@@ -1,11 +1,18 @@
 
-import nodemailer from "nodemailer";
+import nodemailer, { type Transporter } from "nodemailer";
 
 type InvitationEmailOptions = {
   email: string;
   formName: string;
   token: string;
   expiresAt?: string;
+};
+
+type SmtpConfig = {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
 };
 
 function escapeHtml(value: unknown): string {
@@ -23,46 +30,76 @@ function getBaseUrl(): string {
     process.env.NEXT_PUBLIC_APP_URL ||
     "https://vaispace.com";
 
-  const url = new URL(configuredUrl);
+  let url: URL;
 
-  if (url.protocol !== "https:" && url.hostname !== "localhost") {
+  try {
+    url = new URL(configuredUrl);
+  } catch {
+    throw new Error("Invalid application URL configuration.");
+  }
+
+  if (
+    url.protocol !== "https:" &&
+    url.hostname !== "localhost"
+  ) {
     throw new Error("The application URL must use HTTPS.");
   }
 
   return url.origin;
 }
 
-function getTransporter() {
-  const smtpHost = process.env.SMTP_HOST;
-  const smtpPort = Number(process.env.SMTP_PORT || 465);
-  const smtpUser = process.env.SMTP_USER;
-  const smtpPassword = process.env.SMTP_PASS;
+function getSmtpConfig(): SmtpConfig {
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const password = process.env.SMTP_PASS;
 
-  if (!smtpHost || !smtpUser || !smtpPassword) {
+  const port = Number(process.env.SMTP_PORT || 465);
+
+  if (!host || !user || !password) {
     throw new Error(
-      "Hostinger SMTP environment variables are missing."
+      "SMTP_CONFIGURATION_ERROR: SMTP_HOST, SMTP_USER or SMTP_PASS is missing."
     );
   }
 
-  if (![465, 587].includes(smtpPort)) {
-    throw new Error("Unsupported SMTP port. Use 465 or 587.");
+  if (![465, 587].includes(port)) {
+    throw new Error(
+      "SMTP_CONFIGURATION_ERROR: SMTP_PORT must be 465 or 587."
+    );
   }
 
   return {
-    smtpUser,
-    transporter: nodemailer.createTransport({
-      host: smtpHost,
-      port: smtpPort,
-      secure: smtpPort === 465,
-      auth: {
-        user: smtpUser,
-        pass: smtpPassword,
-      },
-      connectionTimeout: 15000,
-      greetingTimeout: 15000,
-      socketTimeout: 30000,
-    }),
+    host,
+    port,
+    user,
+    password,
   };
+}
+
+function getSmtpError(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return "Unknown SMTP error.";
+  }
+
+  const smtpError = error as Error & {
+    code?: string;
+    command?: string;
+    responseCode?: number;
+    response?: string;
+  };
+
+  const details = [
+    smtpError.message,
+    smtpError.code ? `Code: ${smtpError.code}` : null,
+    smtpError.command ? `Command: ${smtpError.command}` : null,
+    smtpError.responseCode
+      ? `Response code: ${smtpError.responseCode}`
+      : null,
+    smtpError.response
+      ? `SMTP response: ${smtpError.response}`
+      : null,
+  ].filter(Boolean);
+
+  return details.join(" | ");
 }
 
 export async function sendClientOnboardingInvitation(
@@ -70,36 +107,83 @@ export async function sendClientOnboardingInvitation(
 ) {
   const { email, formName, token, expiresAt } = options;
 
-  if (!email || !formName || !token) {
+  if (
+    !email ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  ) {
+    throw new Error("A valid recipient email address is required.");
+  }
+
+  if (!formName?.trim() || !token?.trim()) {
     throw new Error(
       "Email, form name and invitation token are required."
     );
   }
 
-  const { smtpUser, transporter } = getTransporter();
-
-  const safeFormName = escapeHtml(formName);
-  const safeEmail = escapeHtml(email);
-
-  const onboardingUrl =
-    `${getBaseUrl()}/client-onboarding/${encodeURIComponent(token)}`;
-
-  const safeUrl = escapeHtml(onboardingUrl);
-
-  const expiryText = expiresAt
-    ? new Date(expiresAt).toLocaleString("en-IN", {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: "Asia/Kolkata",
-      })
-    : "7 days from invitation";
-
-  const safeExpiry = escapeHtml(expiryText);
+  let transporter: Transporter | undefined;
 
   try {
+    const config = getSmtpConfig();
+    const baseUrl = getBaseUrl();
+
+    const safeEmail = escapeHtml(email.trim());
+    const safeFormName = escapeHtml(formName.trim());
+
+    const onboardingUrl =
+      `${baseUrl}/client-onboarding/${encodeURIComponent(token)}`;
+
+    const safeUrl = escapeHtml(onboardingUrl);
+
+    const expiryDate = expiresAt
+      ? new Date(expiresAt)
+      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    if (Number.isNaN(expiryDate.getTime())) {
+      throw new Error("Invalid invitation expiry date.");
+    }
+
+    const expiryText = expiryDate.toLocaleString("en-IN", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Asia/Kolkata",
+    });
+
+    const safeExpiry = escapeHtml(expiryText);
+
+    transporter = nodemailer.createTransport({
+      host: config.host,
+      port: config.port,
+      secure: config.port === 465,
+      auth: {
+        user: config.user,
+        pass: config.password,
+      },
+      connectionTimeout: 20000,
+      greetingTimeout: 20000,
+      socketTimeout: 30000,
+      tls: {
+        minVersion: "TLSv1.2",
+      },
+    });
+
+    // Verify SMTP connection and authentication.
+    try {
+      await transporter.verify();
+      console.info(
+        "Client onboarding SMTP connection verified."
+      );
+    } catch (error) {
+      throw new Error(
+        `SMTP_CONNECTION_ERROR: ${getSmtpError(error)}`
+      );
+    }
+
     const result = await transporter.sendMail({
-      from: `"VAISPACE" <${smtpUser}>`,
-      to: email,
+      from: {
+        name: "VAISPACE",
+        address: config.user,
+      },
+      to: email.trim(),
       subject: "Complete Your Client Onboarding | VAISPACE",
 
       text: `
@@ -136,7 +220,6 @@ https://vaispace.com
   background:#f5f7ff;
   font-family:Arial,Helvetica,sans-serif;
 ">
-
   <div style="max-width:620px;margin:0 auto;">
 
     <div style="overflow:hidden;border-radius:18px;">
@@ -264,17 +347,46 @@ https://vaispace.com
     </div>
 
   </div>
-
 </body>
 </html>
       `,
     });
 
+    // Nodemailer can return undefined for these properties.
+    const accepted = result.accepted ?? [];
+    const rejected = result.rejected ?? [];
+
+    console.info("Client onboarding SMTP result:", {
+      email: email.trim(),
+      messageId: result.messageId,
+      accepted,
+      rejected,
+    });
+
+    if (accepted.length === 0 || rejected.length > 0) {
+      throw new Error(
+        `SMTP_RECIPIENT_ERROR: ${JSON.stringify({
+          accepted,
+          rejected,
+        })}`
+      );
+    }
+
     return {
       success: true,
       messageId: result.messageId,
+      accepted,
     };
+  } catch (error) {
+    const message = getSmtpError(error);
+
+    console.error(
+      "CLIENT ONBOARDING EMAIL FAILED:",
+      message
+    );
+
+    throw new Error(message);
   } finally {
-    transporter.close();
+    transporter?.close();
   }
 }
