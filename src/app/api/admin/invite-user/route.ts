@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -13,16 +14,16 @@ export async function POST(request: Request) {
     const email = body.email?.trim().toLowerCase();
     const role = body.role?.trim();
 
-    if (!email) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json(
-        { error: "Email address is required." },
+        { success: false, error: "A valid email address is required." },
         { status: 400 }
       );
     }
 
     if (!role) {
       return NextResponse.json(
-        { error: "User role is required." },
+        { success: false, error: "User role is required." },
         { status: 400 }
       );
     }
@@ -31,12 +32,13 @@ export async function POST(request: Request) {
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
     if (!supabaseUrl || !serviceRoleKey) {
-      console.error(
-        "Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY."
-      );
+      console.error("Supabase server configuration is missing.");
 
       return NextResponse.json(
-        { error: "Server authentication configuration is missing." },
+        {
+          success: false,
+          error: "Server authentication configuration is missing.",
+        },
         { status: 500 }
       );
     }
@@ -48,28 +50,48 @@ export async function POST(request: Request) {
         auth: {
           autoRefreshToken: false,
           persistSession: false,
+          detectSessionInUrl: false,
         },
       }
     );
 
+    const redirectTo =
+      process.env.SUPABASE_INVITE_REDIRECT_URL;
+
     const { data, error } =
-      await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
-        data: {
-          role,
-        },
-      });
+      await supabaseAdmin.auth.admin.inviteUserByEmail(
+        email,
+        {
+          data: { role },
+          ...(redirectTo ? { redirectTo } : {}),
+        }
+      );
 
     if (error) {
-      console.error("Supabase invitation error:", error);
+      console.error("Supabase invitation failed:", {
+        email,
+        message: error.message,
+        status: error.status,
+        code: error.code,
+        name: error.name,
+      });
 
       return NextResponse.json(
-        { error: error.message },
-        { status: 400 }
+        {
+          success: false,
+          error: error.message,
+          details: {
+            code: error.code ?? null,
+            status: error.status ?? null,
+          },
+        },
+        { status: error.status || 400 }
       );
     }
 
     return NextResponse.json({
       success: true,
+      message: "Invitation email sent successfully.",
       user: {
         id: data.user.id,
         email: data.user.email,
@@ -77,10 +99,18 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    console.error("Invite user API error:", error);
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Unknown server error";
+
+    console.error("Invite user API exception:", message);
 
     return NextResponse.json(
-      { error: "Unable to send the invitation." },
+      {
+        success: false,
+        error: message,
+      },
       { status: 500 }
     );
   }
