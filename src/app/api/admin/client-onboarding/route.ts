@@ -58,9 +58,18 @@ export async function GET(request: Request) {
       );
     }
 
+    const allForms = forms ?? [];
+
+    // The most recently updated published form is the shared live form.
+    const latestPublishedForm =
+      requestedStatus && requestedStatus !== "published"
+        ? null
+        : allForms.find((form) => form.status === "published") ?? null;
+
     return NextResponse.json({
       success: true,
-      forms: forms ?? [],
+      forms: allForms,
+      latestPublishedForm,
     });
   } catch (error) {
     console.error("Admin onboarding forms GET error:", error);

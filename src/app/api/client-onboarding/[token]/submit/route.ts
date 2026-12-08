@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 type RouteContext = {
   params: Promise<{
@@ -44,6 +45,7 @@ const SUPPORTED_TYPES = [
   "checkbox",
   "date",
   "url",
+  "file",
 ];
 
 function getAdminClient() {
@@ -163,7 +165,8 @@ function buildQuestionRules(steps: unknown): {
       if (id.length > 128 || seenIds.has(id)) {
         return {
           rules: [],
-          error: "The published form contains duplicate or invalid question IDs.",
+          error:
+            "The published form contains duplicate or invalid question IDs.",
         };
       }
 
@@ -248,6 +251,7 @@ function validateAnswers(
     rules.map((rule) => [rule.id, rule])
   );
 
+  // Reject answers that do not belong to the published form.
   for (const answerId of Object.keys(answers)) {
     if (!questionMap.has(answerId)) {
       return "Your submission contains an invalid question. Please refresh the form and try again.";
@@ -257,12 +261,22 @@ function validateAnswers(
   for (const rule of rules) {
     const value = answers[rule.id];
 
+    // Validate required fields first.
     if (rule.required && isEmptyAnswer(value)) {
       return `Please complete the required field: ${rule.label}.`;
     }
 
+    // Empty optional answers are accepted.
     if (isEmptyAnswer(value)) {
       continue;
+    }
+
+    // File uploads are not implemented yet.
+    // Optional file questions can be left empty.
+    // Non-empty file answers are rejected to prevent
+    // unverified file references from being stored.
+    if (rule.type === "file") {
+      return `File uploads are not available yet. Please contact the VAISPACE team to share: ${rule.label}.`;
     }
 
     if (rule.type === "checkbox") {
@@ -408,7 +422,8 @@ export async function POST(
       return NextResponse.json(
         {
           success: false,
-          error: "Your submission is too large. Please reduce the amount of data.",
+          error:
+            "Your submission is too large. Please reduce the amount of data.",
         },
         { status: 413 }
       );
@@ -471,13 +486,17 @@ export async function POST(
         .eq("status", "sent");
 
       if (expiryError) {
-        console.error("Update expired invitation error:", expiryError);
+        console.error(
+          "Update expired invitation error:",
+          expiryError
+        );
       }
 
       return NextResponse.json(
         {
           success: false,
-          error: "Your invitation has expired. Please contact the VAISPACE team for a new link.",
+          error:
+            "Your invitation has expired. Please contact the VAISPACE team for a new link.",
           expired: true,
         },
         { status: 410 }
@@ -511,12 +530,16 @@ export async function POST(
     const { rules, error: rulesError } = buildQuestionRules(form.steps);
 
     if (rulesError) {
-      console.error("Invalid published onboarding form:", rulesError);
+      console.error(
+        "Invalid published onboarding form:",
+        rulesError
+      );
 
       return NextResponse.json(
         {
           success: false,
-          error: "This onboarding form is not configured correctly. Please contact the VAISPACE team.",
+          error:
+            "This onboarding form is not configured correctly. Please contact the VAISPACE team.",
         },
         { status: 500 }
       );
@@ -529,24 +552,31 @@ export async function POST(
     }
 
     // 10. Save response and update invitation in one transaction.
-    const { data: transactionResult, error: transactionError } =
-      await supabase.rpc("submit_client_onboarding_response", {
-        p_form_id: invitation.form_id,
-        p_invitation_id: invitation.id,
-        p_client_name: clientName || null,
-        p_email: invitation.email,
-        p_answers: answers,
-      });
+    const {
+      data: transactionResult,
+      error: transactionError,
+    } = await supabase.rpc("submit_client_onboarding_response", {
+      p_form_id: invitation.form_id,
+      p_invitation_id: invitation.id,
+      p_client_name: clientName || null,
+      p_email: invitation.email,
+      p_answers: answers,
+    });
 
     if (transactionError) {
       if (
-        transactionError.message?.includes("INVITATION_UNAVAILABLE") ||
-        transactionError.message?.includes("INVITATION_UPDATE_FAILED")
+        transactionError.message?.includes(
+          "INVITATION_UNAVAILABLE"
+        ) ||
+        transactionError.message?.includes(
+          "INVITATION_UPDATE_FAILED"
+        )
       ) {
         return NextResponse.json(
           {
             success: false,
-            error: "This invitation is no longer available or has already been submitted.",
+            error:
+              "This invitation is no longer available or has already been submitted.",
             submitted: true,
           },
           { status: 409 }
@@ -557,14 +587,18 @@ export async function POST(
         return NextResponse.json(
           {
             success: false,
-            error: "This onboarding form has already been submitted.",
+            error:
+              "This onboarding form has already been submitted.",
             submitted: true,
           },
           { status: 409 }
         );
       }
 
-      console.error("Onboarding transaction error:", transactionError);
+      console.error(
+        "Onboarding transaction error:",
+        transactionError
+      );
 
       return NextResponse.json(
         {
@@ -583,7 +617,10 @@ export async function POST(
       !savedResponse?.response_id ||
       !savedResponse?.submitted_at
     ) {
-      console.error("Unexpected onboarding transaction result:", transactionResult);
+      console.error(
+        "Unexpected onboarding transaction result:",
+        transactionResult
+      );
 
       return NextResponse.json(
         {
@@ -596,7 +633,8 @@ export async function POST(
 
     return NextResponse.json({
       success: true,
-      message: "Your onboarding form has been submitted successfully.",
+      message:
+        "Your onboarding form has been submitted successfully.",
       responseId: savedResponse.response_id,
       submittedAt: savedResponse.submitted_at,
     });
