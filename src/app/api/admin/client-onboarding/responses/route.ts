@@ -3,9 +3,7 @@ import { NextResponse } from "next/server";
 import { authorizeOnboardingAdmin } from "@/lib/client-onboarding/auth";
 
 export const runtime = "nodejs";
-
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const auth = await authorizeOnboardingAdmin(request);
@@ -18,18 +16,9 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
 
     const formId = searchParams.get("formId");
-    const email = searchParams.get("email")?.trim().toLowerCase();
-    const search = searchParams.get("search")?.trim();
+    const email = searchParams.get("email");
+    const search = searchParams.get("search");
 
-    // Optional form ID filter
-    if (formId && !UUID_REGEX.test(formId)) {
-      return NextResponse.json(
-        { success: false, error: "Invalid form ID." },
-        { status: 400 }
-      );
-    }
-
-    // Retrieve submitted responses
     let query = auth.adminClient
       .from("client_onboarding_responses")
       .select(
@@ -43,76 +32,88 @@ export async function GET(request: Request) {
     }
 
     if (email) {
-      query = query.ilike("email", email);
+      query = query.ilike("email", `%${email}%`);
     }
 
     if (search) {
-      const safeSearch = search.replace(/[,%()]/g, "");
-      if (safeSearch) {
-        query = query.or(
-          `email.ilike.%${safeSearch}%,client_name.ilike.%${safeSearch}%`
-        );
-      }
+      query = query.or(
+        `client_name.ilike.%${search}%,email.ilike.%${search}%`
+      );
     }
 
-    const { data: responseData, error: responseError } = await query;
+    const { data: responses, error: responseError } = await query;
 
     if (responseError) {
-      console.error("Fetch onboarding responses error:", responseError);
+      console.error("Client onboarding responses query failed:", responseError);
 
       return NextResponse.json(
         {
           success: false,
-          error: "Unable to retrieve client responses.",
+          error: "Unable to load onboarding responses.",
         },
         { status: 500 }
       );
     }
 
-    const responses = responseData ?? [];
-
-    // Retrieve associated form names
     const formIds = [
-      ...new Set(responses.map((response) => response.form_id)),
+      ...new Set(
+        (responses ?? [])
+          .map((response) => response.form_id)
+          .filter((id): id is string => Boolean(id))
+      ),
     ];
 
-    let formNameMap: Record<string, string> = {};
+    let forms: Array<{
+      id: string;
+      form_name: string;
+      details: Record<string, unknown> | null;
+      steps: unknown[] | null;
+    }> = [];
 
     if (formIds.length > 0) {
-      const { data: forms, error: formsError } = await auth.adminClient
+      const { data: formData, error: formError } = await auth.adminClient
         .from("client_onboarding_forms")
-        .select("id, form_name")
+        .select("id, form_name, details, steps")
         .in("id", formIds);
 
-      if (formsError) {
-        console.error("Fetch onboarding form names error:", formsError);
+      if (formError) {
+        console.error("Historical onboarding forms query failed:", formError);
 
         return NextResponse.json(
           {
             success: false,
-            error: "Unable to retrieve associated form details.",
+            error: "Unable to load the original onboarding form versions.",
           },
           { status: 500 }
         );
       }
 
-      formNameMap = Object.fromEntries(
-        (forms ?? []).map((form) => [form.id, form.form_name])
-      );
+      forms = (formData ?? []) as typeof forms;
     }
 
-    // Format responses for the admin frontend
-    const formattedResponses = responses.map((response) => ({
-      id: response.id,
-      formId: response.form_id,
-      formName: formNameMap[response.form_id] ?? "Client Onboarding",
-      invitationId: response.invitation_id,
-      clientName: response.client_name ?? "",
-      email: response.email,
-      answers: response.answers ?? {},
-      submittedAt: response.submitted_at,
-      createdAt: response.created_at,
-    }));
+    const formsById = new Map(forms.map((form) => [form.id, form]));
+
+    const formattedResponses = (responses ?? []).map((response) => {
+      const originalForm = response.form_id
+        ? formsById.get(response.form_id)
+        : undefined;
+
+      return {
+        id: response.id,
+        formId: response.form_id,
+        invitationId: response.invitation_id,
+        clientName: response.client_name,
+        email: response.email,
+        answers: response.answers ?? {},
+        submittedAt: response.submitted_at,
+        createdAt: response.created_at,
+
+        // Original form version associated with this submission.
+        formName: originalForm?.form_name ?? "Onboarding form",
+        formDetails: originalForm?.details ?? {},
+        formSteps: originalForm?.steps ?? [],
+      };
+    });
 
     return NextResponse.json({
       success: true,
@@ -120,12 +121,12 @@ export async function GET(request: Request) {
       responses: formattedResponses,
     });
   } catch (error) {
-    console.error("Onboarding responses API error:", error);
+    console.error("Client onboarding responses API error:", error);
 
     return NextResponse.json(
       {
         success: false,
-        error: "Unable to load onboarding responses.",
+        error: "An unexpected error occurred while loading responses.",
       },
       { status: 500 }
     );

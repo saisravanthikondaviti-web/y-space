@@ -12,8 +12,15 @@ type PublishBody = {
   steps?: unknown[];
 };
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_FORM_NAME_LENGTH = 200;
+const MAX_STEPS = 20;
+
+function jsonError(error: string, status: number) {
+  return NextResponse.json(
+    { success: false, error },
+    { status }
+  );
+}
 
 export async function POST(request: Request) {
   const auth = await authorizeOnboardingAdmin(request);
@@ -23,184 +30,200 @@ export async function POST(request: Request) {
   }
 
   try {
-    const body = (await request.json()) as PublishBody;
+    let body: PublishBody;
 
-    const formName =
-      typeof body.formName === "string" ? body.formName.trim() : "";
+    try {
+      body = (await request.json()) as PublishBody;
+    } catch {
+      return jsonError("Invalid request body.", 400);
+    }
 
-    if (!formName) {
-      return NextResponse.json(
-        { success: false, error: "Form name is required." },
-        { status: 400 }
+    // The workspace draft is the source of truth.
+    // Ignore any stale formId supplied by the browser.
+
+    const { data: workspace, error: workspaceError } =
+      await auth.adminClient
+        .from("client_onboarding_workspace")
+        .select("draft_form_id, published_form_id")
+        .eq("singleton", true)
+        .maybeSingle();
+
+    if (workspaceError) {
+      console.error("Publish workspace lookup failed:", {
+        message: workspaceError.message,
+        code: workspaceError.code,
+      });
+
+      return jsonError(
+        "Unable to locate the shared onboarding workspace.",
+        500
       );
     }
 
-    if (formName.length > 200) {
-      return NextResponse.json(
-        { success: false, error: "Form name is too long." },
-        { status: 400 }
+    if (!workspace?.draft_form_id) {
+      return jsonError(
+        "The shared onboarding draft could not be found.",
+        404
+      );
+    }
+
+    const { data: draft, error: draftError } =
+      await auth.adminClient
+        .from("client_onboarding_forms")
+        .select("id, form_name, details, steps, status")
+        .eq("id", workspace.draft_form_id)
+        .maybeSingle();
+
+    if (draftError) {
+      console.error("Publish draft lookup failed:", {
+        message: draftError.message,
+        code: draftError.code,
+      });
+
+      return jsonError(
+        "Unable to retrieve the shared onboarding draft.",
+        500
+      );
+    }
+
+    if (!draft || draft.status !== "draft") {
+      return jsonError(
+        "The shared onboarding form is not an editable draft.",
+        409
+      );
+    }
+
+    // Use the latest saved draft from Supabase.
+    // If supplied, request data must match the shared draft.
+    const formName = draft.form_name?.trim();
+
+    if (!formName || formName.length > MAX_FORM_NAME_LENGTH) {
+      return jsonError(
+        "The shared draft has an invalid form name.",
+        400
       );
     }
 
     if (
-      !body.details ||
-      typeof body.details !== "object" ||
-      Array.isArray(body.details)
+      !draft.details ||
+      typeof draft.details !== "object" ||
+      Array.isArray(draft.details)
     ) {
-      return NextResponse.json(
-        { success: false, error: "Valid form details are required." },
-        { status: 400 }
+      return jsonError(
+        "The shared draft has invalid form details.",
+        400
       );
     }
 
-    if (!Array.isArray(body.steps) || body.steps.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "At least one form step is required." },
-        { status: 400 }
+    if (
+      !Array.isArray(draft.steps) ||
+      draft.steps.length === 0 ||
+      draft.steps.length > MAX_STEPS
+    ) {
+      return jsonError(
+        "The shared draft must contain between 1 and 20 steps.",
+        400
       );
     }
 
-    if (body.steps.length > 20) {
-      return NextResponse.json(
-        { success: false, error: "Too many form steps." },
-        { status: 400 }
+    // Prevent a stale browser from publishing a different
+    // form than the canonical shared draft.
+    if (
+      body.formName !== undefined &&
+      body.formName.trim() !== formName
+    ) {
+      return jsonError(
+        "The form changed in another admin session. Refresh before publishing.",
+        409
       );
     }
 
-    // Validate a supplied ID, but do not trust it to identify the
-    // shared form. It may be stale in another admin's browser.
-    if (body.formId && !UUID_REGEX.test(body.formId)) {
-      return NextResponse.json(
-        { success: false, error: "Invalid form ID." },
-        { status: 400 }
+    if (
+      body.details !== undefined &&
+      JSON.stringify(body.details) !== JSON.stringify(draft.details)
+    ) {
+      return jsonError(
+        "The form details changed in another admin session. Refresh before publishing.",
+        409
+      );
+    }
+
+    if (
+      body.steps !== undefined &&
+      JSON.stringify(body.steps) !== JSON.stringify(draft.steps)
+    ) {
+      return jsonError(
+        "The form questions changed in another admin session. Refresh before publishing.",
+        409
       );
     }
 
     const now = new Date().toISOString();
 
-    const formData = {
-      form_name: formName,
-      details: body.details,
-      steps: body.steps,
-      status: "published",
-      published_at: now,
-      updated_by: auth.user.id,
-      updated_at: now,
-    };
-
-    // Find the latest published form. Every admin publishing changes
-    // the same shared form instead of creating a separate published form.
-    const { data: latestPublishedForm, error: lookupError } =
+    // Create an independent immutable published version.
+    // Never update the previous published form.
+    const { data: publishedForm, error: publishError } =
       await auth.adminClient
         .from("client_onboarding_forms")
-        .select("id")
-        .eq("status", "published")
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-    if (lookupError) {
-      console.error(
-        "Latest published onboarding form lookup failed:",
-        lookupError
-      );
-
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Unable to locate the shared onboarding form.",
-        },
-        { status: 500 }
-      );
-    }
-
-    let targetFormId = latestPublishedForm?.id ?? null;
-
-    // If no published form exists, reuse the latest draft rather than
-    // creating another form unnecessarily.
-    if (!targetFormId) {
-      const { data: latestDraft, error: draftError } =
-        await auth.adminClient
-          .from("client_onboarding_forms")
-          .select("id")
-          .eq("status", "draft")
-          .order("updated_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-      if (draftError) {
-        console.error("Draft onboarding form lookup failed:", draftError);
-
-        return NextResponse.json(
-          {
-            success: false,
-            error: "Unable to locate the onboarding draft.",
-          },
-          { status: 500 }
-        );
-      }
-
-      targetFormId = latestDraft?.id ?? null;
-    }
-
-    let savedForm: {
-      id: string;
-      form_name: string;
-      status: string;
-      published_at: string | null;
-      updated_at: string;
-    } | null = null;
-
-    let saveError: { message: string } | null = null;
-
-    if (targetFormId) {
-      const result = await auth.adminClient
-        .from("client_onboarding_forms")
-        .update(formData)
-        .eq("id", targetFormId)
-        .select("id, form_name, status, published_at, updated_at")
-        .maybeSingle();
-
-      savedForm = result.data;
-      saveError = result.error;
-
-      if (!saveError && !savedForm) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "The shared onboarding form could not be found.",
-          },
-          { status: 404 }
-        );
-      }
-    } else {
-      const result = await auth.adminClient
-        .from("client_onboarding_forms")
         .insert({
-          ...formData,
+          form_name: formName,
+          details: draft.details,
+          steps: draft.steps,
+          status: "published",
+          published_at: now,
           created_by: auth.user.id,
+          updated_by: auth.user.id,
+          created_at: now,
+          updated_at: now,
         })
-        .select("id, form_name, status, published_at, updated_at")
+        .select(
+          "id, form_name, details, steps, status, published_at, created_by, updated_by, created_at, updated_at"
+        )
         .single();
 
-      savedForm = result.data;
-      saveError = result.error;
-    }
+    if (publishError || !publishedForm) {
+      console.error("Create published onboarding version failed:", {
+        message: publishError?.message,
+        code: publishError?.code,
+      });
 
-    if (saveError) {
-      console.error("Publish onboarding form error:", saveError);
-
-      return NextResponse.json(
-        { success: false, error: "Unable to publish the form." },
-        { status: 500 }
+      return jsonError(
+        "Unable to create the published onboarding version.",
+        500
       );
     }
 
-    if (!savedForm) {
+    // Point the shared workspace to the new published version.
+    const { data: updatedWorkspace, error: workspaceUpdateError } =
+      await auth.adminClient
+        .from("client_onboarding_workspace")
+        .update({
+          published_form_id: publishedForm.id,
+          updated_by: auth.user.id,
+          updated_at: now,
+        })
+        .eq("singleton", true)
+        .select(
+          "singleton, draft_form_id, published_form_id, updated_by, updated_at"
+        )
+        .single();
+
+    if (workspaceUpdateError || !updatedWorkspace) {
+      console.error(
+        "Published form created but workspace pointer update failed:",
+        {
+          publishedFormId: publishedForm.id,
+          message: workspaceUpdateError?.message,
+          code: workspaceUpdateError?.code,
+        }
+      );
+
       return NextResponse.json(
         {
           success: false,
-          error: "The form was not saved successfully.",
+          error:
+            "The published version was created, but the active workspace could not be updated. Contact an administrator before retrying.",
+          publishedFormId: publishedForm.id,
         },
         { status: 500 }
       );
@@ -214,20 +237,18 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      message: "Client onboarding form published successfully.",
-      formId: savedForm.id,
-      form: savedForm,
+      message: "A new onboarding version was published successfully.",
+      formId: publishedForm.id,
+      form: publishedForm,
+      workspace: updatedWorkspace,
       publicUrl: `${baseUrl}/client-onboarding`,
     });
   } catch (error) {
     console.error("Publish onboarding form error:", error);
 
-    return NextResponse.json(
-      {
-        success: false,
-        error: "Invalid request or server error.",
-      },
-      { status: 500 }
+    return jsonError(
+      "An unexpected error occurred while publishing the form.",
+      500
     );
   }
 }

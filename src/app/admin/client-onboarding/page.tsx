@@ -71,19 +71,37 @@ type RecipientInput = { id: string; email: string };
 
 type ResponseRecord = {
   id: string;
+  formId?: string;
+  invitationId?: string;
   clientName?: string;
   email: string;
   submittedAt: string;
   answers: Record<string, unknown>;
+  formName?: string;
+  formDetails?: FormDetails;
+  formSteps?: Step[];
+};
+
+type InvitationRecord = {
+  id: string;
+  formId: string;
+  formName: string;
+  email: string;
+  status: string;
+  sentAt?: string | null;
+  expiresAt?: string | null;
+  submittedAt?: string | null;
+  createdAt: string;
 };
 
 type MainView = "overview" | "editor" | "emails" | "responses";
 
-const STORAGE_KEY = "vaispace-client-onboarding-v3";
 const API = {
+  workspace: "/api/admin/client-onboarding",
   publish: "/api/admin/client-onboarding/publish",
   delete: "/api/admin/client-onboarding",
   send: "/api/admin/client-onboarding/send",
+  invitations: "/api/admin/client-onboarding/invitations",
   responses: "/api/admin/client-onboarding/responses",
 };
 
@@ -214,7 +232,10 @@ export default function ClientOnboarding() {
   const [emailSearch, setEmailSearch] = useState("");
   const [responseSearch, setResponseSearch] = useState("");
   const [responses, setResponses] = useState<ResponseRecord[]>([]);
+  const [invitations, setInvitations] = useState<InvitationRecord[]>([]);
+  const [invitationsLoading, setInvitationsLoading] = useState(false);
   const [selectedResponse, setSelectedResponse] = useState<ResponseRecord | null>(null);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [responsesLoading, setResponsesLoading] = useState(false);
@@ -222,34 +243,80 @@ export default function ClientOnboarding() {
   const [detailsOpen, setDetailsOpen] = useState(true);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (Array.isArray(saved.steps)) setSteps(saved.steps);
-        if (saved.details) setDetails({ ...initialDetails, ...saved.details });
-        setPublished(Boolean(saved.published));
-        setPublishedUrl(typeof saved.publishedUrl === "string" ? saved.publishedUrl : "");
-        setPublishedFormId(typeof saved.publishedFormId === "string" ? saved.publishedFormId : "");
+    let cancelled = false;
+
+    const loadWorkspace = async () => {
+      try {
+        const response = await fetch(API.workspace, {
+          method: "GET",
+          cache: "no-store",
+          headers: await getAdminHeaders(),
+        });
+        const data = await readJson(response);
+        if (cancelled) return;
+
+        const draft = data.draft;
+        const activePublished = data.publishedForm;
+        if (draft) {
+          const savedDetails =
+            draft.details && typeof draft.details === "object" ? draft.details : {};
+          setSteps(Array.isArray(draft.steps) ? draft.steps : initialSteps);
+          setDetails({
+            ...initialDetails,
+            ...savedDetails,
+            formName: draft.form_name || savedDetails.formName || initialDetails.formName,
+          });
+        }
+        setPublished(Boolean(activePublished));
+        setPublishedFormId(activePublished?.id || "");
+        setPublishedUrl(activePublished ? `${window.location.origin}/client-onboarding` : "");
+        setDraftDirty(false);
+      } catch (error) {
+        if (!cancelled) {
+          setNotice(error instanceof Error ? error.message : "Unable to load the shared onboarding workspace.");
+        }
+      } finally {
+        if (!cancelled) setHasLoaded(true);
       }
-    } catch {
-      // Retain the initial draft if the browser cannot read the previous one.
-    } finally {
-      setHasLoaded(true);
-    }
+    };
+
+    void loadWorkspace();
+    return () => { cancelled = true; };
   }, []);
 
+  // Keep other admin sessions in sync. Never overwrite edits that have not been saved locally.
   useEffect(() => {
-    if (!hasLoaded) return;
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ steps, details, published, publishedUrl, publishedFormId })
-      );
-    } catch {
-      // The explicit save action will report storage errors.
-    }
-  }, [steps, details, published, publishedUrl, publishedFormId, hasLoaded]);
+    if (!hasLoaded || draftDirty) return;
+    let cancelled = false;
+    const refreshWorkspace = async () => {
+      try {
+        const response = await fetch(API.workspace, {
+          cache: "no-store",
+          headers: await getAdminHeaders(),
+        });
+        const data = await readJson(response);
+        if (cancelled || draftDirty) return;
+        const draft = data.draft;
+        const activePublished = data.publishedForm;
+        if (draft) {
+          const savedDetails = draft.details && typeof draft.details === "object" ? draft.details : {};
+          setSteps(Array.isArray(draft.steps) ? draft.steps : initialSteps);
+          setDetails({
+            ...initialDetails,
+            ...savedDetails,
+            formName: draft.form_name || savedDetails.formName || initialDetails.formName,
+          });
+        }
+        setPublished(Boolean(activePublished));
+        setPublishedFormId(activePublished?.id || "");
+        setPublishedUrl(activePublished ? `${window.location.origin}/client-onboarding` : "");
+      } catch {
+        // Keep the current workspace visible if a background refresh temporarily fails.
+      }
+    };
+    const timer = window.setInterval(() => { void refreshWorkspace(); }, 10000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [hasLoaded, draftDirty]);
 
   useEffect(() => {
     if (view !== "responses" && view !== "overview") return;
@@ -285,6 +352,28 @@ export default function ClientOnboarding() {
     };
   }, [view]);
 
+  useEffect(() => {
+    if (view !== "emails" && view !== "overview") return;
+    let cancelled = false;
+    const loadInvitations = async () => {
+      setInvitationsLoading(true);
+      try {
+        const response = await fetch(API.invitations, {
+          cache: "no-store",
+          headers: await getAdminHeaders(),
+        });
+        const data = await readJson(response);
+        if (!cancelled) setInvitations(Array.isArray(data.invitations) ? data.invitations : []);
+      } catch (error) {
+        if (!cancelled) setNotice(error instanceof Error ? error.message : "Unable to load invitation history.");
+      } finally {
+        if (!cancelled) setInvitationsLoading(false);
+      }
+    };
+    void loadInvitations();
+    return () => { cancelled = true; };
+  }, [view]);
+
   const currentStep = steps.find((step) => step.id === activeStep) ?? steps[0];
   const selectedQuestion = currentStep?.questions.find(
     (question) => question.id === selectedQuestionId
@@ -302,34 +391,46 @@ export default function ClientOnboarding() {
     const haystack = `${response.clientName ?? ""} ${response.email}`.toLowerCase();
     return haystack.includes(responseSearch.toLowerCase());
   });
-  const filteredRecipients = recipients
-    .map((recipient, index) => ({ ...recipient, index }))
-    .filter((recipient) => recipient.email.toLowerCase().includes(emailSearch.toLowerCase()));
 
   const showNotice = (message: string) => {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 4200);
   };
 
-  const saveDraft = () => {
+  const saveDraft = async () => {
+    if (!hasLoaded) {
+      showNotice("The shared workspace is still loading. Please wait.");
+      return false;
+    }
+    setLoading(true);
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ steps, details, published, publishedUrl, publishedFormId })
-      );
-      showNotice("Your form changes have been saved.");
-    } catch {
-      showNotice("Unable to save this draft in your browser.");
+      const response = await fetch(API.workspace, {
+        method: "POST",
+        headers: await getAdminHeaders(true),
+        body: JSON.stringify({ formName: details.formName, details, steps }),
+      });
+      const data = await readJson(response);
+      if (data.draft?.steps) setSteps(data.draft.steps);
+      setDraftDirty(false);
+      showNotice("Your changes have been saved to the shared workspace.");
+      return true;
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : "Unable to save the shared draft.");
+      return false;
+    } finally {
+      setLoading(false);
     }
   };
 
   const updateStep = (patch: Partial<Step>) => {
+    setDraftDirty(true);
     setSteps((old) =>
       old.map((step) => (step.id === activeStep ? { ...step, ...patch } : step))
     );
   };
 
   const updateQuestion = (id: string, patch: Partial<Question>) => {
+    setDraftDirty(true);
     setSteps((old) =>
       old.map((step) =>
         step.id !== activeStep
@@ -370,8 +471,10 @@ export default function ClientOnboarding() {
     updateStep({ questions: next });
   };
 
-  const updateDetails = (patch: Partial<FormDetails>) =>
+  const updateDetails = (patch: Partial<FormDetails>) => {
+    setDraftDirty(true);
     setDetails((old) => ({ ...old, ...patch }));
+  };
 
   const publishForm = async () => {
     if (!details.formName.trim()) {
@@ -384,33 +487,32 @@ export default function ClientOnboarding() {
     }
     setLoading(true);
     try {
-      const data = await readJson(
-        await fetch(API.publish, {
-          method: "POST",
-          headers: await getAdminHeaders(true),
-          body: JSON.stringify({
-            formId: publishedFormId || undefined,
-            formName: details.formName,
-            details,
-            steps,
-          }),
-        })
-      );
-      if (!data.publicUrl || !data.formId) {
+      // Save the canonical shared draft first. The publish endpoint snapshots that DB version.
+      const saved = await readJson(await fetch(API.workspace, {
+        method: "POST",
+        headers: await getAdminHeaders(true),
+        body: JSON.stringify({ formName: details.formName, details, steps }),
+      }));
+      if (saved.draft?.steps) setSteps(saved.draft.steps);
+      setDraftDirty(false);
+
+      const data = await readJson(await fetch(API.publish, {
+        method: "POST",
+        headers: await getAdminHeaders(true),
+        body: JSON.stringify({}),
+      }));
+      const newFormId = data.formId || data.publishedForm?.id || data.form?.id;
+      if (!data.publicUrl || !newFormId) {
         throw new Error("The publish service did not return a public URL and form ID.");
       }
       setPublished(true);
       setPublishedUrl(data.publicUrl);
-      setPublishedFormId(data.formId);
-      showNotice("Your onboarding form has been published successfully.");
+      setPublishedFormId(newFormId);
+      showNotice("Your onboarding form has been published as a new version.");
       setPreviewMode(false);
       setView("overview");
     } catch (error) {
-      showNotice(
-        error instanceof Error
-          ? error.message
-          : "Publishing could not be completed. Please try again."
-      );
+      showNotice(error instanceof Error ? error.message : "Publishing could not be completed. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -421,7 +523,7 @@ export default function ClientOnboarding() {
       showNotice("No published form ID is available to delete.");
       return;
     }
-    if (!window.confirm("Delete this published onboarding form? Existing submissions may remain stored.")) {
+    if (!window.confirm("Remove this form from the active workspace? Its published version, invitations and submissions will remain preserved in history.")) {
       return;
     }
     setLoading(true);
@@ -435,7 +537,7 @@ export default function ClientOnboarding() {
       setPublished(false);
       setPublishedUrl("");
       setPublishedFormId("");
-      showNotice("The published form has been deleted.");
+      showNotice("The active published form was removed. Historical versions and submissions are preserved.");
     } catch (error) {
       showNotice(error instanceof Error ? error.message : "Unable to delete the published form.");
     } finally {
@@ -494,6 +596,9 @@ export default function ClientOnboarding() {
       );
       showNotice(data.message || `Published form link sent to ${emails.length} recipient(s).`);
       setRecipients([{ id: makeId(), email: "" }]);
+      const historyResponse = await fetch(API.invitations, { cache: "no-store", headers: await getAdminHeaders() });
+      const historyData = await readJson(historyResponse);
+      setInvitations(Array.isArray(historyData.invitations) ? historyData.invitations : []);
     } catch (error) {
       showNotice(error instanceof Error ? error.message : "Email delivery failed.");
     } finally {
@@ -506,19 +611,26 @@ export default function ClientOnboarding() {
       showNotice("There are no responses to export yet.");
       return;
     }
-    const headers = ["Client name", "Email", "Submitted at", ...steps.flatMap((step) =>
-      step.questions.map((question) => `${step.title} — ${question.label}`)
-    )];
+    const questionColumns = new Map<string, string>();
+    for (const response of responses) {
+      for (const step of response.formSteps ?? []) {
+        for (const question of step.questions ?? []) {
+          if (!questionColumns.has(question.id)) {
+            questionColumns.set(question.id, `${step.title} — ${question.label}`);
+          }
+        }
+      }
+    }
+    const headers = ["Client name", "Email", "Submitted at", "Form version", ...questionColumns.values()];
     const rows = responses.map((response) => [
       response.clientName ?? "",
       response.email,
       response.submittedAt,
-      ...steps.flatMap((step) =>
-        step.questions.map((question) => {
-          const answer = response.answers[question.id];
-          return Array.isArray(answer) ? answer.join(", ") : answer == null ? "" : String(answer);
-        })
-      ),
+      response.formName ?? "",
+      ...Array.from(questionColumns.keys()).map((questionId) => {
+        const answer = response.answers?.[questionId];
+        return Array.isArray(answer) ? answer.join(", ") : answer == null ? "" : typeof answer === "object" ? JSON.stringify(answer) : String(answer);
+      }),
     ]);
     const csv = [headers, ...rows].map((row) => row.map((value) => escapeCsv(String(value))).join(",")).join("\r\n");
     const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
@@ -668,7 +780,7 @@ export default function ClientOnboarding() {
               <Link2 size={12} /> Copy published URL
             </button>
           )}
-          <button className="co-control inline-flex items-center gap-1.5" onClick={saveDraft}>
+          <button className="co-control inline-flex items-center gap-1.5" disabled={loading || !hasLoaded} onClick={() => void saveDraft()}>
             <Save size={12} /> Save draft
           </button>
         </div>
@@ -841,7 +953,7 @@ export default function ClientOnboarding() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div><h2 className="text-sm font-semibold">Form editor</h2><p className="co-muted mt-1 text-[10px]">Set the form details, build all five steps, preview and publish.</p></div>
             <div className="flex flex-wrap items-center gap-2">
-              <button className="co-control inline-flex items-center gap-1.5" onClick={saveDraft}><Save size={12} /> Save draft</button>
+              <button className="co-control inline-flex items-center gap-1.5" disabled={loading || !hasLoaded} onClick={() => void saveDraft()}><Save size={12} /> Save draft</button>
               <button className="co-control inline-flex items-center gap-1.5" onClick={() => { setPreviewMode((old) => !old); setPreviewStep(1); setPreviewSubmitted(false); setCompletedPreviewSteps([]); setPreviewAnswers({}); }}><Eye size={12} /> {previewMode ? "Back to editor" : "Preview form"}</button>
               {published ? (
                 <>
@@ -1025,6 +1137,27 @@ export default function ClientOnboarding() {
               <button className="co-primary inline-flex items-center gap-1.5" disabled={loading || !published} onClick={sendPublishedForm}><Send size={12} /> {loading ? "Sending…" : `Send to ${recipients.filter((item) => item.email.trim()).length} recipient(s)`}</button>
             </div>
           </div>
+
+          <div className="border-t border-[var(--border)] p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div><h3 className="text-xs font-semibold">Shared invitation history</h3><p className="co-muted mt-1 text-[9px]">All admins can see invitations created across every published form version.</p></div>
+              <div className="flex items-center gap-2">
+                <input className="co-field !min-h-8 w-full sm:w-52" value={emailSearch} onChange={(event) => setEmailSearch(event.target.value)} placeholder="Search invitations" />
+                <span className="co-pill">{invitations.length} total</span>
+              </div>
+            </div>
+            {invitationsLoading ? (
+              <p className="co-muted py-6 text-center text-[10px]">Loading invitation history…</p>
+            ) : invitations.length === 0 ? (
+              <p className="co-muted rounded-lg border border-dashed border-[var(--border)] px-3 py-7 text-center text-[10px]">No invitations have been created yet.</p>
+            ) : (
+              <div className="overflow-x-auto"><table className="co-table w-full min-w-[650px]"><thead><tr><th>Email</th><th>Form version</th><th>Status</th><th>Sent</th><th>Submitted</th></tr></thead><tbody>
+                {invitations.filter((item) => `${item.email} ${item.formName}`.toLowerCase().includes(emailSearch.toLowerCase())).map((item) => (
+                  <tr key={item.id}><td className="font-medium">{item.email}</td><td className="co-muted">{item.formName || "Onboarding form"}</td><td><span className="co-pill">{item.status}</span></td><td className="co-muted">{item.sentAt ? dateLabel(new Date(item.sentAt)) : "—"}</td><td className="co-muted">{item.submittedAt ? dateLabel(new Date(item.submittedAt)) : "—"}</td></tr>
+                ))}
+              </tbody></table></div>
+            )}
+          </div>
         </section>
       )}
 
@@ -1042,7 +1175,7 @@ export default function ClientOnboarding() {
           {responsesLoading ? <p className="co-muted px-4 py-10 text-center text-[10px]">Loading submissions…</p> : filteredResponses.length === 0 ? (
             <div className="border-t border-[var(--border)] px-4 py-12 text-center"><Inbox size={22} className="co-muted mx-auto mb-2" /><p className="text-[11px] font-semibold">No client responses yet</p><p className="co-muted mx-auto mt-1 max-w-sm text-[10px]">When a client opens the published link and submits the five-step form, their response will appear here.</p></div>
           ) : (
-            <div className="overflow-x-auto"><table className="co-table w-full min-w-[570px]"><thead><tr><th className="w-10">#</th><th>Client</th><th>Email</th><th>Submitted on</th><th className="text-right">Action</th></tr></thead><tbody>{filteredResponses.map((response, index) => <tr key={response.id}><td className="co-muted">{index + 1}</td><td className="font-semibold">{response.clientName || "Client"}</td><td className="co-muted">{response.email}</td><td className="co-muted">{dateLabel(new Date(response.submittedAt))}</td><td className="text-right"><button className="co-control inline-flex items-center gap-1.5" onClick={() => setSelectedResponse(response)}><Eye size={11} /> View response</button></td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto"><table className="co-table w-full min-w-[570px]"><thead><tr><th className="w-10">#</th><th>Client</th><th>Email</th><th>Submitted on</th><th className="text-right">Action</th></tr></thead><tbody>{filteredResponses.map((response, index) => <tr key={response.id}><td className="co-muted">{index + 1}</td><td className="font-semibold">{response.clientName || "Client"}<span className="co-muted block text-[9px] font-normal">{response.formName || "Onboarding form"}</span></td><td className="co-muted">{response.email}</td><td className="co-muted">{dateLabel(new Date(response.submittedAt))}</td><td className="text-right"><button className="co-control inline-flex items-center gap-1.5" onClick={() => setSelectedResponse(response)}><Eye size={11} /> View response</button></td></tr>)}</tbody></table></div>
           )}
         </section>
       )}
@@ -1056,7 +1189,7 @@ export default function ClientOnboarding() {
               <button className="co-icon-btn" onClick={() => setSelectedResponse(null)} aria-label="Close response"><X size={16} /></button>
             </div>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
-              {steps.map((step, index) => (
+              {(selectedResponse.formSteps?.length ? selectedResponse.formSteps : steps).map((step, index) => (
                 <section key={step.id} className="rounded-lg border border-[var(--border)] p-3.5">
                   <div className="mb-3 flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-500/10 text-[9px] font-bold text-indigo-500">0{index + 1}</span><h4 className="text-[11px] font-semibold">{step.title}</h4></div>
                   {step.questions.length === 0 ? <p className="co-muted text-[10px]">No questions were configured in this step.</p> : <div className="space-y-3">{step.questions.map((question) => {
